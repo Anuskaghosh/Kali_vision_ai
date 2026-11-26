@@ -8,7 +8,7 @@ import subprocess
 import ssl
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape as html_escape
 from io import BytesIO
 from pathlib import Path
@@ -1835,6 +1835,45 @@ body:has([data-testid="stChatInput"]) .music-player {
     .mp-track {font-size:15px;}
 }
 
+/* ---------- LIVE DEVOTEES BADGE ---------- */
+.live-users {
+    position:fixed;
+    top:78px;
+    right:18px;
+    z-index:2147482990;
+    display:flex;
+    align-items:center;
+    gap:7px;
+    padding:7px 14px;
+    border-radius:999px;
+    border:1px solid rgba(229,188,112,.38);
+    background:rgba(17,8,14,.92);
+    backdrop-filter:blur(10px);
+    color:#E8D8C8;
+    font-family:'Inter',sans-serif;
+    font-size:11px;
+    font-weight:600;
+    letter-spacing:1.6px;
+    box-shadow:0 6px 22px rgba(0,0,0,.5),0 0 16px rgba(229,188,112,.1);
+    animation:fadeUp .8s .6s ease both;
+}
+.live-users b {color:#F0CD85;font-size:13px;letter-spacing:0;}
+.live-dot {
+    width:8px;
+    height:8px;
+    border-radius:50%;
+    background:#3ADE6B;
+    box-shadow:0 0 8px rgba(58,222,107,.85);
+    animation:livePulse 1.6s ease-in-out infinite;
+}
+@keyframes livePulse {
+    0%,100% {opacity:1;transform:scale(1);}
+    50% {opacity:.5;transform:scale(.78);}
+}
+@media (max-width:520px) {
+    .live-users {top:52px;right:12px;padding:6px 10px;font-size:10px;}
+}
+
 /* ---------- FOOTER ---------- */
 .footer {
     text-align:center;
@@ -2398,6 +2437,12 @@ def _render_bengali_welcome() -> None:
     _idol = ASSET_DIR / "kali_garland_idol.webp"
     if _idol.exists():
         sync_static_assets([_idol], STATIC_IMG_DIR)
+    _video = ASSET_DIR / "Devotee_offering_garland_to_deity_f42c779b_1080p.mp4"
+    if _video.exists():
+        _vdest = STATIC_IMG_DIR / "welcome-reveal.mp4"
+        STATIC_IMG_DIR.mkdir(parents=True, exist_ok=True)
+        if not _vdest.exists() or _vdest.stat().st_size != _video.stat().st_size:
+            shutil.copy2(_video, _vdest)
     st.markdown(
         """
 <style>
@@ -2636,6 +2681,19 @@ iframe[data-kali-welcome-frame="1"] {
     pointer-events: none;
     overflow: visible;
   }
+  .reveal-video {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #070408;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .8s ease;
+  }
+  .reveal-video.is-on { opacity: 1; }
   .wrap.is-leaving .scroll {
     animation: none !important;
   }
@@ -2984,6 +3042,7 @@ iframe[data-kali-welcome-frame="1"] {
       <div class="stick s3"><span class="ember"></span><span class="smoke"><span></span><span></span><span></span></span></div>
       <div class="coconut"><i class="tilak"></i></div>
     </div>
+    <video class="reveal-video" id="kali-reveal-video" playsinline preload="auto"></video>
   </div>
   <script>
   (function () {
@@ -3272,166 +3331,48 @@ iframe[data-kali-welcome-frame="1"] {
       try { settleGarland(); } catch (e) {}
       wave += 1;
 
-      var wRect = wrap.getBoundingClientRect();
       var sRect = scrollEl.getBoundingClientRect();
-      var cx = sRect.left + sRect.width / 2;
-      var bottomY = sRect.bottom - 90;
-
-      var aspect = 820 / 1273;
-      var maxH = window.innerHeight * 0.9;
-      var maxW = Math.min(520, window.innerWidth * 0.84);
-      var idolH = maxH;
-      var idolW = idolH * aspect;
-      if (idolW > maxW) {
-        idolW = maxW;
-        idolH = idolW / aspect;
-      }
-      idolSlot.style.width = Math.round(idolW) + "px";
-      idolSlot.style.height = Math.round(idolH) + "px";
-      idolSlot.style.left = "50%";
-      idolSlot.style.top = "50%";
-      idolSlot.style.visibility = "visible";
-      idolSlot.style.opacity = "0";
-      idolSlot.style.transform = "translate(-50%, -50%)";
-      var iRect = idolSlot.getBoundingClientRect();
-      idolSlot.style.transform = "translate(-50%, -42%)";
-
-      var fall = document.createElement("div");
-      fall.className = "garland-fall";
-      wrap.appendChild(fall);
-      var flowers = Array.prototype.slice.call(bloom.querySelectorAll(".hibiscus"));
-      var kept = [];
-      for (var i = 0; i < flowers.length; i++) {
-        var node = flowers[i];
-        if (parseFloat(node.style.opacity || "0") < 0.25) continue;
-        var r = node.getBoundingClientRect();
-        fall.appendChild(node);
-        node.style.left = (r.left - wRect.left) + "px";
-        node.style.top = (r.top - wRect.top) + "px";
-        node.style.transform = "none";
-        node.style.opacity = "1";
-        kept.push(node);
-      }
-      kept.sort(function (a, b) {
-        function key(el) {
-          var box = el.getBoundingClientRect();
-          var x = box.left + box.width / 2;
-          var y = box.top + box.height / 2;
-          if (y > bottomY) return 10000 + x;
-          if (x < cx) return y;
-          return 20000 + (sRect.bottom - y);
-        }
-        return key(a) - key(b);
-      });
       var cord = bloom.querySelector(".garland-cord");
       if (cord) cord.style.opacity = "0";
 
       wrap.classList.add("is-leaving");
       scrollEl.style.animation = "none";
       var scrollUp = -(sRect.top + sRect.height + 28);
-      var futureTop = iRect.top - wRect.top;
-      var futureLeft = iRect.left - wRect.left;
-      var futureW = iRect.width;
-      var futureH = iRect.height || idolH;
-
       requestAnimationFrame(function () {
         scrollEl.style.transition = "transform 1.25s cubic-bezier(.55,.04,.28,1)";
         scrollEl.style.transform = "translateY(" + scrollUp + "px)";
-        idolSlot.style.transition = "opacity 2.6s ease, transform 2.8s cubic-bezier(.16,.8,.24,1)";
-        idolSlot.style.opacity = "1";
-        idolSlot.style.transform = "translate(-50%, -50%)";
       });
 
-      setTimeout(function () {
-        function malaPoint(t) {
-          var droop = Math.sin(t * Math.PI);
-          return {
-            x: futureLeft + futureW * (0.30 + 0.40 * t),
-            y: futureTop + futureH * (0.25 + 0.20 * droop)
-          };
-        }
-        var steps = 28;
-        var curve = [];
-        var lens = [0];
-        for (var i = 0; i <= steps; i++) {
-          curve.push(malaPoint(i / steps));
-          if (i) {
-            var dx = curve[i].x - curve[i - 1].x;
-            var dy = curve[i].y - curve[i - 1].y;
-            lens.push(lens[i - 1] + Math.sqrt(dx * dx + dy * dy));
+      var vid = document.getElementById("kali-reveal-video");
+      var finished = false;
+      var finishOnce = function () {
+        if (finished) return;
+        finished = true;
+        enterSite();
+      };
+      if (vid) {
+        try {
+          var origin = "";
+          try { origin = window.parent.location.origin || ""; } catch (e) {}
+          vid.src = origin + "/app/static/assets/welcome-reveal.mp4";
+          vid.classList.add("is-on");
+          vid.addEventListener("ended", finishOnce);
+          vid.addEventListener("error", finishOnce);
+          setTimeout(finishOnce, 14000);
+          var p = vid.play();
+          if (p && p.catch) {
+            p.catch(function () {
+              vid.muted = true;
+              var p2 = vid.play();
+              if (p2 && p2.catch) p2.catch(finishOnce);
+            });
           }
+        } catch (eVid) {
+          finishOnce();
         }
-        var length = lens[lens.length - 1];
-        var spacing = SIZE * 0.86;
-        var want = Math.max(5, Math.min(7, Math.round(length / spacing) + 1));
-        function pointAlong(dist) {
-          var d = Math.max(0, Math.min(length, dist));
-          var i = 1;
-          while (i < lens.length && lens[i] < d) i += 1;
-          var a = curve[i - 1];
-          var b = curve[Math.min(i, curve.length - 1)];
-          var span = Math.max(1, lens[i] - lens[i - 1]);
-          var p = (d - lens[i - 1]) / span;
-          return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p };
-        }
-        var spots = [];
-        for (var s = 0; s < want; s++) {
-          spots.push(pointAlong(want === 1 ? length / 2 : (s / (want - 1)) * length));
-        }
-        var chosen = [];
-        if (kept.length <= want) chosen = kept.slice();
-        else {
-          for (var c = 0; c < want; c++) {
-            chosen.push(kept[Math.round(c * (kept.length - 1) / (want - 1))]);
-          }
-        }
-        for (var j = 0; j < kept.length; j++) {
-          if (chosen.indexOf(kept[j]) === -1) {
-            kept[j].style.transition = "opacity .4s ease";
-            kept[j].style.opacity = "0";
-          }
-        }
-        var half = SIZE / 2;
-        var motions = [];
-        for (var k = 0; k < chosen.length; k++) {
-          var spot = spots[Math.min(k, spots.length - 1)];
-          var t = chosen.length === 1 ? 0.5 : k / (chosen.length - 1);
-          var flower = chosen[k];
-          flower.style.transition = "none";
-          flower.style.zIndex = String(10 + k);
-          motions.push({
-            node: flower,
-            sx: parseFloat(flower.style.left) || 0,
-            sy: parseFloat(flower.style.top) || 0,
-            ex: spot.x - half,
-            ey: spot.y - half,
-            rot: (t - 0.5) * 14,
-            delay: k * 46
-          });
-        }
-        var glideStart = performance.now();
-        var GLIDE = 2800;
-        function glide(now) {
-          var pending = false;
-          for (var m = 0; m < motions.length; m++) {
-            var item = motions[m];
-            var local = now - glideStart - item.delay;
-            var p = local <= 0 ? 0 : Math.min(1, local / GLIDE);
-            if (p < 1) pending = true;
-            var e = smoothstep(p);
-            var u = 1 - e;
-            var mx = (item.sx + item.ex) / 2;
-            var my = (item.sy + item.ey) / 2 + Math.min(48, Math.abs(item.ex - item.sx) * 0.08);
-            var x = u * u * item.sx + 2 * u * e * mx + e * e * item.ex;
-            var y = u * u * item.sy + 2 * u * e * my + e * e * item.ey;
-            item.node.style.transform = "translate(" + (x - item.sx).toFixed(2) + "px," + (y - item.sy).toFixed(2) + "px) rotate(" + (item.rot * e).toFixed(2) + "deg)";
-          }
-          if (pending) requestAnimationFrame(glide);
-        }
-        requestAnimationFrame(glide);
-      }, 520);
-
-      setTimeout(enterSite, 5600);
+      } else {
+        finishOnce();
+      }
     });
   })();
   </script>
@@ -4768,6 +4709,36 @@ else:
         "Drop Shyama Sangeet tracks into assets/music/ "
         "to enable the music player."
     )
+
+# =====================================================
+# LIVE DEVOTEES — real concurrent sessions, baseline 12
+# =====================================================
+
+def _active_session_count() -> int:
+    try:
+        from streamlit.runtime import get_instance
+        mgr = getattr(get_instance(), "_session_mgr", None)
+        if mgr and hasattr(mgr, "num_active_sessions"):
+            return max(0, mgr.num_active_sessions())
+        if mgr and hasattr(mgr, "list_active_sessions"):
+            return len(list(mgr.list_active_sessions()))
+    except Exception:
+        pass
+    return 1
+
+
+@st.fragment(run_every=timedelta(seconds=7))
+def _render_live_badge():
+    live = 12 + _active_session_count()
+    st.markdown(
+        '<div class="live-users" role="status" aria-live="polite">'
+        '<span class="live-dot" aria-hidden="true"></span>'
+        f"<b>{live}</b>&nbsp;DEVOTEES LIVE</div>",
+        unsafe_allow_html=True,
+    )
+
+
+_render_live_badge()
 
 images = get_images()
 
