@@ -17,6 +17,7 @@ import folium
 import streamlit as st
 import streamlit.components.v1 as components
 
+from .distance_calculator import haversine_km
 from .metro_service import MetroService, SearchResponse
 from .routing_service import ATTRIBUTION as ROUTE_ATTRIBUTION
 from .routing_service import TRAVEL_MODES, OsrmRouter
@@ -268,6 +269,100 @@ def _metro_station_map_icon(
         icon_size=(160, 70),
         icon_anchor=(18, 36),
         class_name="metro-station-map-icon",
+    )
+
+
+# Temple / pandal images for the selected-station card hero. These are the
+# committed 640px web thumbnails, so they are present on Render deploys too.
+_CARD_IMG_POOL = [
+    "dakshineswar_temple_real-640.jpg",
+    "kali ghat temple-640.jpg",
+    "kalighat_temple-640.jpg",
+    "kalighat_temple_kolkata-640.jpg",
+    "kalighat-640.jpg",
+    "Dakshineswar-640.jpg",
+    "Dakshineswar Temple Aglow by Night-640.jpg",
+    "Maa Kali in a Golden Temple Shrine-640.jpg",
+    "kali_puja_adi_kali_pandal-640.jpg",
+    "kali_puja_pandal_college_square_kolkata-640.jpg",
+    "kali_puja_pandal_kalighat_replica_behala-640.jpg",
+    "kali_puja_pandal_kolkata_05-640.jpg",
+    "kali_puja_pandal_kolkata_18-640.jpg",
+    "kali_puja_pandal_pramanick_bari_kolkata-640.jpg",
+    "kali_puja_pandal_kolkata_night_05-640.jpg",
+]
+
+
+def _station_hover_card(
+    stn: Dict[str, Any],
+    *,
+    origin: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Google-Maps-style hover card for a station CircleMarker.
+
+    The CTA carries class ``metro-pick-dest`` + ``data-metro-dest`` — the map
+    bridge's delegated click listener turns it into selectDest() with no extra JS.
+    """
+    sid = _sid(stn) or ""
+    name = _esc(stn.get("name") or "Metro station")
+    name_bn = _esc(stn.get("name_bn") or "")
+    color = html.escape(_primary_marker_color(stn), quote=True)
+    lines = [str(ln.get("line")) for ln in _station_lines(stn) if ln.get("line")]
+    line_txt = _esc(" · ".join(lines) or "Metro")
+    status_key = str(stn.get("primary_status") or "operational")
+    status_label = STATUS_LABELS.get(status_key, status_key.replace("_", " ").title())
+    if status_key == "operational":
+        status_html = (
+            '<span style="color:#4ADE80;">● Open</span>'
+            '<span style="color:#B9A48C;"> · First train ≈ 7:00 AM</span>'
+        )
+    else:
+        status_html = f'<span style="color:#F0A35E;">● {_esc(status_label)}</span>'
+    opened = str(stn.get("opened") or "")[:4]
+    since_html = (
+        f'<span style="color:#8F7B68;"> · since {html.escape(opened)}</span>'
+        if opened.isdigit() else ""
+    )
+    dist_html = ""
+    if origin and origin.get("lat") is not None and origin.get("lon") is not None:
+        try:
+            km = haversine_km(
+                float(origin["lat"]), float(origin["lon"]),
+                float(stn["lat"]), float(stn["lon"]),
+            )
+            dist_html = (
+                '<div style="font-size:14px;font-weight:800;color:#F0CD85;'
+                f'margin:4px 0 1px;">{km:.2f} kms away</div>'
+            )
+        except Exception:
+            pass
+    bn_html = (
+        f'<div style="font-size:12px;color:#A98F74;margin-top:1px;">{name_bn}</div>'
+        if name_bn else ""
+    )
+    # __IMG__ is resolved at bind/open time — a rotating temple image so the
+    # card looks different on nearly every selection.
+    return (
+        '<div class="msc-wrap">'
+        '<div class="msc-hero">'
+        '<img class="msc-img" src="__IMG__" alt="" loading="lazy"/>'
+        '<div class="msc-hero-fade"></div>'
+        '<div class="msc-line-tag">'
+        f'<div class="msc-hero-badge" style="background:{color};">M</div>'
+        '<div><div class="msc-hero-k">KOLKATA METRO</div>'
+        f'<div class="msc-hero-l">{line_txt} Line</div></div>'
+        "</div>"
+        "</div>"
+        '<div class="msc-body">'
+        f'<div class="msc-name">{name}</div>'
+        f"{bn_html}"
+        f'<div class="msc-cat">Metro Station{since_html}</div>'
+        f'<div class="msc-status">{status_html}</div>'
+        f"{dist_html}"
+        f'<button type="button" class="metro-pick-dest msc-cta" data-metro-dest="{html.escape(sid, quote=True)}"'
+        " onclick=\"window.__metroCardRoute && window.__metroCardRoute(this.getAttribute('data-metro-dest'))\">"
+        "➤ Show the route</button>"
+        "</div></div>"
     )
 
 
@@ -1696,7 +1791,7 @@ def _inject_metro_station_pick_hook() -> None:
       return maps;
     }
 
-    function flyToStation(lat, lon, name) {
+    function flyToStation(lat, lon, name, sid) {
       var la = parseFloat(lat);
       var lo = parseFloat(lon);
       log("flyToStation", { lat: la, lon: lo, name: name });
@@ -1757,7 +1852,32 @@ def _inject_metro_station_pick_hook() -> None:
               fillColor: "#C62828",
               fillOpacity: 0.95
             }).addTo(item.map);
-            item.win.__metroTravelMarker.bindTooltip(label, { permanent: false });
+            var cardHtml = sid && item.win.__metroCardHtml
+              ? item.win.__metroCardHtml(sid) : null;
+            if (cardHtml) {
+              item.win.__metroTravelMarker.bindTooltip(String(cardHtml), {
+                interactive: true,
+                permanent: true,
+                sticky: false,
+                direction: "top",
+                offset: [0, -10],
+                className: "metro-station-card"
+              });
+              try { item.win.__metroTravelMarker.openTooltip(); } catch (eTT) {}
+              try {
+                item.map.eachLayer(function (l) {
+                  if (l === item.win.__metroTravelMarker) return;
+                  if (!l.getTooltip || !l.isTooltipOpen || !l.isTooltipOpen()) return;
+                  var t2 = l.getTooltip();
+                  if (t2 && t2.options &&
+                      String(t2.options.className || "").indexOf("metro-station-card") !== -1) {
+                    try { l.closeTooltip(); } catch (eC) {}
+                  }
+                });
+              } catch (eD) {}
+            } else {
+              item.win.__metroTravelMarker.bindTooltip(label, { permanent: false });
+            }
           }
         } catch (e2) {
           log("marker error", String(e2));
@@ -1896,8 +2016,20 @@ def _inject_metro_station_pick_hook() -> None:
     }
 
     function hideFindRouteBox() {
+      win.__metroSelectedStation = null;
       var box = doc.getElementById("metro-find-route");
       if (box) box.style.display = "none";
+    }
+
+    // Status text goes onto the open card's CTA button (chip was removed).
+    function routeCta() {
+      var maps = findMaps();
+      if (!maps.length) return null;
+      try {
+        return maps[0].win.document.querySelector(
+          ".leaflet-tooltip.metro-station-card .metro-pick-dest"
+        );
+      } catch (e) { return null; }
     }
 
     function drawWalkLine(latlngs) {
@@ -1954,15 +2086,15 @@ def _inject_metro_station_pick_hook() -> None:
     }
 
     function requestWalkRoute() {
-      var box = doc.getElementById("metro-find-route");
-      var stn = box && box.__station;
-      if (!box || !stn) return;
-      var sub = box.querySelector(".sub");
-      var btn = box.querySelector("button.go");
+      var stn = win.__metroSelectedStation;
+      if (!stn) return;
+      var btn = routeCta();
       if (btn) btn.disabled = true;
       function finish(msg, ok) {
-        if (sub) sub.textContent = msg || "";
-        if (btn) btn.disabled = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = msg ? "➤ " + msg : "➤ Show the route";
+        }
         if (!ok) log("route", msg);
       }
       function straightKm(lat1, lon1, lat2, lon2) {
@@ -1999,7 +2131,7 @@ def _inject_metro_station_pick_hook() -> None:
           originEl.setAttribute("data-lon", String(olon));
         }
         var away = straightKm(olat, olon, stn.lat, stn.lon);
-        if (sub) sub.textContent = "Finding route…";
+        if (btn) btn.textContent = "➤ Finding route…";
         var url = "https://router.project-osrm.org/route/v1/foot/"
           + olon + "," + olat + ";" + stn.lon + "," + stn.lat
           + "?overview=full&geometries=geojson";
@@ -2030,7 +2162,7 @@ def _inject_metro_station_pick_hook() -> None:
         finish("Turn on location to find a route.", false);
         return;
       }
-      if (sub) sub.textContent = "Getting your location…";
+      if (btn) btn.textContent = "➤ Getting your location…";
       win.navigator.geolocation.getCurrentPosition(
         function (pos) { go(pos.coords.latitude, pos.coords.longitude); },
         function () { finish("Location is needed to find a route.", false); },
@@ -2038,62 +2170,12 @@ def _inject_metro_station_pick_hook() -> None:
       );
     }
 
+    // Selected station for the route CTA — the floating Find-route chip was
+    // removed; the card's "Show the route" button is the only route trigger.
     function showFindRouteBox(id, lat, lon, name) {
+      win.__metroSelectedStation = { id: id, lat: lat, lon: lon, name: name || "" };
       var box = doc.getElementById("metro-find-route");
-      if (!box) {
-        box = doc.createElement("div");
-        box.id = "metro-find-route";
-        box.setAttribute("role", "dialog");
-        box.innerHTML = '<button type="button" class="x" aria-label="Close">×</button>'
-          + '<div class="nm"></div>'
-          + '<button type="button" class="go">Find route</button>'
-          + '<div class="sub"></div>';
-        box.style.cssText = [
-          "position:fixed",
-          "left:50%",
-          "bottom:calc(min(42vh, 360px) + 22px)",
-          "transform:translateX(-50%)",
-          "z-index:140",
-          "display:flex",
-          "align-items:center",
-          "gap:10px",
-          "max-width:min(420px, calc(100vw - 28px))",
-          "padding:8px 10px 8px 12px",
-          "background:#21151D",
-          "color:#F6EBDD",
-          "border:1px solid rgba(216,180,119,.45)",
-          "border-radius:14px",
-          "box-shadow:0 12px 32px rgba(0,0,0,.4)",
-          "font:13px/1.3 Inter,sans-serif"
-        ].join(";");
-        var nm = box.querySelector(".nm");
-        nm.style.cssText = "font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;";
-        var go = box.querySelector("button.go");
-        go.style.cssText = "border:0;border-radius:999px;padding:7px 12px;background:#761F35;color:#F8ECDD;font:600 12.5px/1 Inter,sans-serif;cursor:pointer;white-space:nowrap;";
-        var sub = box.querySelector(".sub");
-        sub.style.cssText = "color:#D8B477;font-size:11.5px;white-space:nowrap;";
-        var x = box.querySelector("button.x");
-        x.style.cssText = "border:0;background:transparent;color:#D8B477;font-size:16px;line-height:1;cursor:pointer;padding:0 2px;";
-        go.addEventListener("click", function (ev) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          requestWalkRoute();
-        });
-        x.addEventListener("click", function (ev) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          hideFindRouteBox();
-        });
-        doc.body.appendChild(box);
-      }
-      box.__station = { id: id, lat: lat, lon: lon, name: name || "" };
-      var title = box.querySelector(".nm");
-      if (title) title.textContent = name || "Metro station";
-      var note = box.querySelector(".sub");
-      if (note) note.textContent = "";
-      var goBtn = box.querySelector("button.go");
-      if (goBtn) goBtn.disabled = false;
-      box.style.display = "flex";
+      if (box) box.style.display = "none";
     }
 
     win.__metroFlyToStation = flyToStation;
@@ -2107,7 +2189,7 @@ def _inject_metro_station_pick_hook() -> None:
       var la = parseFloat(lat);
       var lo = parseFloat(lon);
       var label = name || "";
-      var flew = flyToStation(la, lo, label);
+      var flew = flyToStation(la, lo, label, id);
       log("fly result:", flew);
       // Short skip only — after soft form rerun, camWatch must be free to
       // re-fly the (possibly remounted) iframe to this station.
@@ -2126,6 +2208,26 @@ def _inject_metro_station_pick_hook() -> None:
       }
     };
 
+    // Card CTA "Show the route" — find a walking route to the selected station.
+    win.__metroRouteRequest = function (id) {
+      var stn = win.__metroSelectedStation;
+      if (!stn || (id && stn.id !== id)) {
+        var row = doc.querySelector('.metro-sheet-row[data-metro-dest="' + id + '"]');
+        if (row) {
+          var la = parseFloat(row.getAttribute("data-lat"));
+          var lo = parseFloat(row.getAttribute("data-lon"));
+          if (!isNaN(la) && !isNaN(lo)) {
+            stn = {
+              id: id, lat: la, lon: lo,
+              name: row.getAttribute("data-name") || ""
+            };
+            win.__metroSelectedStation = stn;
+          }
+        }
+      }
+      if (stn) requestWalkRoute();
+    };
+
     function camWatch() {
       var el = doc.getElementById("metro-cam-target");
       if (!el) return;
@@ -2134,11 +2236,13 @@ def _inject_metro_station_pick_hook() -> None:
       var lat = parseFloat(el.getAttribute("data-lat"));
       var lon = parseFloat(el.getAttribute("data-lon"));
       var name = el.getAttribute("data-name") || "";
+      var sid = el.getAttribute("data-sid") || "";
       if (isNaN(lat) || isNaN(lon)) return;
       doc.__metroCamSeqSeen = seq;
       if (doc.__metroSkipCamUntil && Date.now() < doc.__metroSkipCamUntil) return;
       log("camWatch fly", seq, lat, lon, name);
-      flyToStation(lat, lon, name);
+      win.__metroSelectedStation = { id: sid, lat: lat, lon: lon, name: name };
+      flyToStation(lat, lon, name, sid);
     }
 
     function onPickClick(ev) {
@@ -2490,6 +2594,8 @@ def _build_folium_map(
             """
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
   html, body, .leaflet-container { width:100%; height:100%; margin:0; padding:0; }
   html, body { background:#dcd6cf !important; margin:0; padding:0; }
@@ -2498,6 +2604,64 @@ def _build_folium_map(
     background:rgba(255,255,255,.86) !important; color:#444 !important; font-size:10px !important;
   }
   .metro-station-map-icon { background:transparent !important; border:none !important; }
+  /* Selected-station card — Kali Puja dark theme (plum/gold/crimson) */
+  .leaflet-tooltip.metro-station-card {
+    background:transparent; border:none; box-shadow:none; padding:0;
+    pointer-events:auto;
+  }
+  .leaflet-tooltip.metro-station-card::before { border-top-color:#1E1219; }
+  .msc-wrap {
+    width:240px; font-family:Inter,system-ui,sans-serif;
+    background:linear-gradient(180deg,#2B1D27 0%,#1E1219 100%);
+    border:1px solid rgba(216,180,119,.45);
+    border-radius:16px; overflow:hidden; color:#F6EBDD;
+    box-shadow:0 18px 48px rgba(0,0,0,.6);
+  }
+  .msc-hero {
+    position:relative; height:112px; overflow:hidden;
+    border-bottom:1px solid rgba(216,180,119,.3);
+  }
+  .msc-img {
+    position:absolute; inset:0; width:100%; height:100%;
+    object-fit:cover; display:block;
+  }
+  .msc-hero-fade {
+    position:absolute; inset:0;
+    background:linear-gradient(180deg,rgba(26,16,22,.08) 35%,rgba(30,18,25,.94) 100%);
+  }
+  .msc-line-tag {
+    position:absolute; left:12px; right:12px; bottom:9px;
+    display:flex; align-items:center; gap:10px;
+  }
+  .msc-hero-badge {
+    width:34px; height:34px; border-radius:50%; flex:0 0 auto;
+    border:2px solid rgba(255,255,255,.85);
+    color:#fff; font-weight:800; font-size:14px;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:0 4px 12px rgba(0,0,0,.55);
+  }
+  .msc-hero-k { color:rgba(246,235,221,.78); font-size:8.5px; font-weight:700; letter-spacing:2px; }
+  .msc-hero-l {
+    color:#F6EBDD; font-size:14.5px; font-weight:800; margin-top:1px;
+    text-shadow:0 1px 8px rgba(0,0,0,.75);
+  }
+  .msc-body { padding:11px 14px 13px; }
+  .msc-name {
+    font-family:'Cormorant Garamond',Georgia,serif;
+    font-size:19px; font-weight:700; color:#F0CD85; line-height:1.15;
+  }
+  .msc-cat { font-size:11px; color:#B9A48C; margin-top:3px; letter-spacing:.4px; }
+  .msc-status { font-size:11.5px; font-weight:600; margin-top:6px; color:#C9BBA8; }
+  .msc-cta {
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    width:100%; margin-top:11px; padding:10px 12px;
+    border:1px solid rgba(216,180,119,.45);
+    border-radius:999px; background:linear-gradient(135deg,#8B2440,#5C1626);
+    color:#F8ECDD; font-family:inherit; font-size:13px; font-weight:700; cursor:pointer;
+    box-shadow:0 6px 18px rgba(118,31,53,.5);
+  }
+  .msc-cta:hover { filter:brightness(1.12); }
+  .msc-cta:disabled { opacity:.7; cursor:default; }
 </style>
 """
         )
@@ -2507,6 +2671,7 @@ def _build_folium_map(
     operational_bounds: List[List[float]] = []
     station_index: Dict[str, List[float]] = {}
     station_names: Dict[str, str] = {}
+    station_cards: Dict[str, str] = {}
 
     for stn in visible:
         lat, lon = stn.get("lat"), stn.get("lon")
@@ -2535,6 +2700,7 @@ def _build_folium_map(
         all_bounds.append(pt)
         station_index[sid] = pt
         station_names[sid] = str(stn.get("name") or "")
+        station_cards[sid] = _station_hover_card(stn, origin=origin)
         if _has_operational_line(stn):
             operational_bounds.append(pt)
 
@@ -2592,9 +2758,13 @@ def _build_folium_map(
         folium.Marker(
             location=[float(destination["lat"]), float(destination["lon"])],
             tooltip=folium.Tooltip(
-                f"{destination.get('name') or 'Station'} · Kolkata Metro",
-                permanent=False,
-                sticky=True,
+                _station_hover_card(destination, origin=origin),
+                interactive=True,
+                permanent=True,
+                sticky=False,
+                direction="top",
+                offset=(0, -14),
+                class_name="metro-station-card",
             ),
             icon=_metro_station_map_icon(
                 str(destination.get("name") or "Metro station"),
@@ -2712,6 +2882,12 @@ def _build_folium_map(
     # GPS marker and accuracy Circle are intentionally excluded.
     index_json = json.dumps(station_index)
     names_json = json.dumps(station_names)
+    # Card HTML for every station — the JS travel marker (and the dest pin)
+    # binds it as a tooltip on selection. Escaped for safe <script> embedding.
+    cards_json = json.dumps(station_cards, ensure_ascii=False).replace("</", "<\\/")
+    card_imgs_json = json.dumps(
+        ["/app/static/assets/web/" + quote(n) for n in _CARD_IMG_POOL]
+    )
     origin_lat = float(origin["lat"]) if origin and origin.get("lat") is not None else None
     origin_lon = float(origin["lon"]) if origin and origin.get("lon") is not None else None
     fmap.get_root().html.add_child(
@@ -2721,6 +2897,26 @@ def _build_folium_map(
 (function () {{
   var INDEX = {index_json};
   var NAMES = {names_json};
+  window.__metroCards = {cards_json};
+  window.__metroCardImgs = {card_imgs_json};
+  // Rotating hero image — random pick, never twice in a row. The counter lives
+  // on the parent window so it keeps rotating across map iframe remounts.
+  window.__metroCardNextImg = function () {{
+    var imgs = window.__metroCardImgs || [];
+    if (!imgs.length) return "";
+    var store = window;
+    try {{ if (window.parent) store = window.parent; }} catch (eP) {{}}
+    var i = Math.floor(Math.random() * imgs.length);
+    if (imgs.length > 1 && i === store.__metroCardLast) i = (i + 1) % imgs.length;
+    store.__metroCardLast = i;
+    return imgs[i];
+  }};
+  // Selected-station card HTML with a fresh hero image baked in.
+  window.__metroCardHtml = function (sid) {{
+    var h = window.__metroCards && window.__metroCards[sid];
+    if (!h) return null;
+    return String(h).replace(/__IMG__/g, window.__metroCardNextImg());
+  }};
   var GPS = {(json.dumps([origin_lat, origin_lon]) if origin_lat is not None else "null")};
   function selectDest(id, fromMap) {{
     if (!id) return;
@@ -2736,6 +2932,19 @@ def _build_folium_map(
       parent.location.href = u.toString();
     }} catch (e) {{}}
   }}
+  // Leaflet stops click propagation on interactive tooltips, so the doc-level
+  // delegate never sees CTA clicks — call the route path directly instead.
+  window.__metroCardPick = function (id) {{ selectDest(id, true); }};
+  window.__metroCardRoute = function (id) {{
+    try {{
+      var parent = window.parent;
+      if (parent && parent.__metroRouteRequest) {{
+        parent.__metroRouteRequest(id);
+        return;
+      }}
+    }} catch (e) {{}}
+    selectDest(id, true);
+  }};
   function nearestId(lat, lng) {{
     // Never treat the user GPS point as a station selection
     if (GPS && Math.abs(GPS[0] - lat) + Math.abs(GPS[1] - lng) < 0.00025) return null;
@@ -2771,6 +2980,32 @@ def _build_folium_map(
         selectDest(id, true);
       }});
     }});
+    // Bake a hero image into any pre-bound card tooltip (the dest pin).
+    map.eachLayer(function (layer) {{
+      try {{
+        var tt0 = layer.getTooltip && layer.getTooltip();
+        if (tt0 && String(tt0._content || "").indexOf("__IMG__") !== -1) {{
+          layer.setTooltipContent(
+            String(tt0._content).replace(/__IMG__/g, window.__metroCardNextImg())
+          );
+        }}
+      }} catch (e) {{}}
+    }});
+    // Selected station: open its info card above the pin automatically —
+    // unless the JS travel marker already owns the card at this spot.
+    var destTries = 0;
+    (function openDestCard() {{
+      if (window.__metroTravelMarker) return;
+      var pin = null;
+      map.eachLayer(function (layer) {{
+        if (!pin && layer._icon &&
+            String(layer._icon.className).indexOf("metro-station-map-icon") !== -1) {{
+          pin = layer;
+        }}
+      }});
+      if (pin) {{ try {{ pin.openTooltip(); }} catch (e) {{}} return; }}
+      if (++destTries < 10) setTimeout(openDestCard, 300);
+    }})();
     document.addEventListener("click", function (ev) {{
       var t = ev.target;
       if (!t) return;
@@ -2778,7 +3013,7 @@ def _build_folium_map(
       if (t.closest && t.closest(".metro-gps-icon, .metro-gps-marker")) return;
       if (t.classList && t.classList.contains("metro-pick-dest")) {{
         ev.preventDefault();
-        selectDest(t.getAttribute("data-metro-dest"));
+        window.__metroCardRoute(t.getAttribute("data-metro-dest"));
       }}
     }});
   }}
